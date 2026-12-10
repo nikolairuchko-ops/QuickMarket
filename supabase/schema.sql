@@ -1,8 +1,10 @@
 -- Quick Market initial schema proposal.
--- Convert this reviewed draft into a CLI-generated migration before applying.
--- Every exposed table has RLS enabled. Privileged payment/license writes are server-only.
+-- Generate a timestamped migration with `supabase migration new marketplace_core`,
+-- move this SQL into that generated file, and test locally before applying remotely.
 
 create extension if not exists pgcrypto;
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -38,9 +40,7 @@ create table if not exists public.products (
   updated_at timestamptz not null default now(),
   published_at timestamptz
 );
-
-create index if not exists products_public_catalog_idx
-  on public.products (status, category_id, created_at desc);
+create index if not exists products_public_catalog_idx on public.products(status, category_id, created_at desc);
 
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
@@ -52,9 +52,7 @@ create table if not exists public.orders (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-
-create index if not exists orders_customer_created_idx
-  on public.orders (customer_id, created_at desc);
+create index if not exists orders_customer_created_idx on public.orders(customer_id, created_at desc);
 
 create table if not exists public.order_items (
   id uuid primary key default gen_random_uuid(),
@@ -66,7 +64,6 @@ create table if not exists public.order_items (
   line_total numeric(12,2) not null check (line_total >= 0),
   created_at timestamptz not null default now()
 );
-
 create index if not exists order_items_order_idx on public.order_items(order_id);
 
 create table if not exists public.payments (
@@ -114,70 +111,43 @@ alter table public.payments enable row level security;
 alter table public.licenses enable row level security;
 alter table public.audit_logs enable row level security;
 
-create policy "profiles_select_own" on public.profiles
-  for select to authenticated using ((select auth.uid()) = id);
-create policy "profiles_insert_own" on public.profiles
-  for insert to authenticated with check ((select auth.uid()) = id);
-create policy "profiles_update_own" on public.profiles
-  for update to authenticated using ((select auth.uid()) = id)
+create policy profiles_select_own on public.profiles for select to authenticated
+  using ((select auth.uid()) = id);
+create policy profiles_insert_own on public.profiles for insert to authenticated
   with check ((select auth.uid()) = id);
+create policy profiles_update_own on public.profiles for update to authenticated
+  using ((select auth.uid()) = id) with check ((select auth.uid()) = id);
 
-create policy "categories_read_active" on public.categories
-  for select to anon, authenticated using (is_active = true);
+create policy categories_read_active on public.categories for select to anon, authenticated
+  using (is_active = true);
 
-create policy "products_read_published" on public.products
-  for select to anon, authenticated
+create policy products_read_published_or_own on public.products for select to anon, authenticated
   using (status = 'published' or developer_id = (select auth.uid()));
-
-create policy "products_developer_insert_draft" on public.products
-  for insert to authenticated
+create policy products_developer_insert_draft on public.products for insert to authenticated
   with check (developer_id = (select auth.uid()) and status = 'draft');
-create policy "products_developer_update_own" on public.products
-  for update to authenticated
-  using (developer_id = (select auth.uid()))
-  with check (developer_id = (select auth.uid()));
+create policy products_developer_update_draft on public.products for update to authenticated
+  using (developer_id = (select auth.uid()) and status = 'draft')
+  with check (developer_id = (select auth.uid()) and status = 'draft');
 
-create policy "orders_read_own" on public.orders
-  for select to authenticated using (customer_id = (select auth.uid()));
-create policy "orders_create_own_pending" on public.orders
-  for insert to authenticated
-  with check (customer_id = (select auth.uid()) and status = 'pending');
+create policy orders_read_own on public.orders for select to authenticated
+  using (customer_id = (select auth.uid()));
+create policy order_items_read_own_order on public.order_items for select to authenticated
+  using (exists (select 1 from public.orders o where o.id = order_id and o.customer_id = (select auth.uid())));
+create policy payments_read_own_order on public.payments for select to authenticated
+  using (exists (select 1 from public.orders o where o.id = order_id and o.customer_id = (select auth.uid())));
+create policy licenses_read_own on public.licenses for select to authenticated
+  using (customer_id = (select auth.uid()));
 
-create policy "order_items_read_own_order" on public.order_items
-  for select to authenticated
-  using (exists (
-    select 1 from public.orders o
-    where o.id = order_id and o.customer_id = (select auth.uid())
-  ));
-create policy "order_items_create_own_pending_order" on public.order_items
-  for insert to authenticated
-  with check (exists (
-    select 1 from public.orders o
-    where o.id = order_id
-      and o.customer_id = (select auth.uid())
-      and o.status = 'pending'
-  ));
+-- Privileged writes to orders/order_items/payments/licenses/audit_logs are server/RPC-only.
+-- Browser roles receive SELECT only on customer-owned records.
+grant select on public.categories, public.products to anon, authenticated;
+grant select, insert, update on public.profiles to authenticated;
+grant select on public.orders, public.order_items, public.payments, public.licenses to authenticated;
 
-create policy "payments_read_own_order" on public.payments
-  for select to authenticated
-  using (exists (
-    select 1 from public.orders o
-    where o.id = order_id and o.customer_id = (select auth.uid())
-  ));
-
-create policy "licenses_read_own" on public.licenses
-  for select to authenticated using (customer_id = (select auth.uid()));
-
--- No browser INSERT/UPDATE/DELETE policies for payments, licenses, or audit_logs.
--- Only trusted server-side payment processing may write these records.
-
-create or replace function public.create_marketplace_order(
-  p_product_id uuid,
-  p_quantity integer default 1
-)
+create or replace function private.create_marketplace_order(p_product_id uuid, p_quantity integer default 1)
 returns uuid
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -189,44 +159,28 @@ begin
   if v_user_id is null then
     raise exception 'Authentication required' using errcode = '28000';
   end if;
-
   if p_quantity is null or p_quantity < 1 or p_quantity > 20 then
     raise exception 'Quantity must be between 1 and 20' using errcode = '22023';
   end if;
 
-  select * into v_product
-  from public.products
-  where id = p_product_id and status = 'published'
-  for share;
-
+  select * into v_product from public.products
+  where id = p_product_id and status = 'published' for share;
   if not found then
     raise exception 'Product not found or unavailable' using errcode = 'P0002';
   end if;
-
   if v_product.developer_id = v_user_id then
     raise exception 'Self-purchase is not allowed' using errcode = '22023';
   end if;
 
   v_total := round(v_product.price * p_quantity, 2);
-
   insert into public.orders(customer_id, currency, subtotal, total)
-  values (v_user_id, v_product.currency, v_total, v_total)
-  returning id into v_order_id;
-
+    values (v_user_id, v_product.currency, v_total, v_total) returning id into v_order_id;
   insert into public.order_items(order_id, product_id, title_snapshot, unit_price, quantity, line_total)
-  values (v_order_id, v_product.id, v_product.title, v_product.price, p_quantity, v_total);
-
+    values (v_order_id, v_product.id, v_product.title, v_product.price, p_quantity, v_total);
   return v_order_id;
 end;
 $$;
 
-revoke all on function public.create_marketplace_order(uuid, integer) from public, anon;
-grant execute on function public.create_marketplace_order(uuid, integer) to authenticated;
-
-grant select on public.categories, public.products to anon, authenticated;
-grant select, insert, update on public.profiles to authenticated;
-grant select, insert on public.orders, public.order_items to authenticated;
-grant select on public.payments, public.licenses to authenticated;
-
--- Developer product mutations are constrained by RLS; no public role can change
--- developer_id, publish a product, or access payment/license write paths.
+revoke all on function private.create_marketplace_order(uuid, integer) from public, anon, authenticated;
+grant usage on schema private to authenticated;
+grant execute on function private.create_marketplace_order(uuid, integer) to authenticated;
