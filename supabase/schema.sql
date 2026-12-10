@@ -184,3 +184,16 @@ $$;
 revoke all on function private.create_marketplace_order(uuid, integer) from public, anon, authenticated;
 grant usage on schema private to authenticated;
 grant execute on function private.create_marketplace_order(uuid, integer) to authenticated;
+
+-- PostgREST-facing wrapper. The privileged implementation remains in the non-exposed
+-- private schema; the wrapper itself runs as invoker and is callable only by signed-in users.
+create or replace function public.create_marketplace_order(p_product_id uuid, p_quantity integer default 1)
+returns uuid
+language sql
+security invoker
+set search_path = ''
+as $$
+  select private.create_marketplace_order(p_product_id, p_quantity);
+$$;
+revoke all on function public.create_marketplace_order(uuid, integer) from public, anon;
+grant execute on function public.create_marketplace_order(uuid, integer) to authenticated;
