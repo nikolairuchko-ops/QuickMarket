@@ -1,0 +1,4 @@
+project_id = "quick-market"
+
+[functions.create-order]
+verify_jwt = true
