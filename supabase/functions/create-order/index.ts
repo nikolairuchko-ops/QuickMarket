@@ -55,7 +55,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: "quantity must be an integer from 1 to 20" }, 400, origin);
     }
 
-    const { data: orderId, error } = await supabase.schema("private").rpc("create_marketplace_order", {
+    const { data: orderId, error } = await supabase.rpc("create_marketplace_order", {
       p_product_id: body.productId,
       p_quantity: quantity,
     });
