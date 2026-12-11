@@ -10,7 +10,7 @@ For a static deployment:
 
 - Framework preset: None
 - Build command: leave empty
-- Build output directory: `/` (repository root)
+- Build output directory: `.` (repository root)
 - Root directory: `/`
 - Production branch: `main`
 
