@@ -141,6 +141,8 @@ create policy licenses_read_own on public.licenses for select to authenticated
 -- Privileged writes to orders/order_items/payments/licenses/audit_logs are server/RPC-only.
 -- Browser roles receive SELECT only on customer-owned records.
 grant select on public.categories, public.products to anon, authenticated;
+-- RLS policies below constrain developers to their own draft products.
+grant insert, update on public.products to authenticated;
 grant select, insert, update on public.profiles to authenticated;
 grant select on public.orders, public.order_items, public.payments, public.licenses to authenticated;
 
