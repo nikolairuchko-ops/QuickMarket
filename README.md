@@ -33,7 +33,7 @@ There is no production authentication, remote database connection, payment check
 Open `index.html` through a local static server (recommended) or deploy the repository as a static Cloudflare Pages site with:
 
 - Build command: none
-- Build output directory: `/` (repository root)
+- Build output directory: `.` (repository root)
 - Production entry point: `index.html`
 
 Service workers require HTTPS or localhost. For local testing, use any simple static HTTP server.
