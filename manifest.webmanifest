@@ -1,0 +1,19 @@
+{
+  "name": "Quick Market — бизнес-приложения",
+  "short_name": "Quick Market",
+  "description": "Каталог готовых бизнес-приложений и визуальный конструктор.",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#101827",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
