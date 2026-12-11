@@ -1,48 +1,75 @@
-# Quick Market — safe launch plan
+# Quick Market — deployment and release checklist
 
-## Audit result (2026-12-10)
+## Repository and frontend
 
-The connected GitHub repository `nikolairuchko-ops/QuickMarket` exists, is writable, and has default branch `main`, but GitHub reports repository size 0 and the Contents API reports: "This repository is empty." There is no application source or deploy configuration to audit. The bootstrap files in this repository are new scaffolding, not a review of an existing app.
+The repository now contains a static mobile-first prototype. The production entry point is `index.html` in the repository root. The original `quick_market_marketplace.html` is kept as a synchronized standalone preview.
 
-No Quick Market Supabase project exists in the connected account. A separate project creation was attempted in the selected organization, but Supabase rejected it because the account has reached the maximum of two active free projects. The existing Coach Link and Rover Market projects were left untouched.
+### Cloudflare Pages settings
 
-## Phase 1 — unblock infrastructure
+For a static deployment:
 
-1. Decide whether to upgrade the Supabase organization plan or pause/delete an existing project. Do not pause or delete Coach Link or Rover Market without an explicit instruction.
-2. Create a dedicated Supabase project named Quick Market in the EU region (Frankfurt / `eu-central-1` is the proposed region).
-3. Configure Auth site URL and redirects for `https://quickmarket.app` and the selected preview domain.
-4. Enable email confirmation and CAPTCHA/rate limits before public sign-up.
-5. Create publishable and secret API keys. Put only the publishable key in the browser. Store secret keys only in Supabase Edge Function secrets.
+- Framework preset: None
+- Build command: leave empty
+- Build output directory: `/` (repository root)
+- Root directory: `/`
+- Production branch: `main`
 
-## Phase 2 — database and API
+After connecting the repository, deploy a preview first. Verify that `https://<preview-host>/` returns the application, `/manifest.webmanifest` and `/sw.js` are served, and the browser console has no runtime errors. Only then attach `quickmarket.app`.
 
-1. Install the current Supabase CLI and run `supabase --help`.
-2. Generate the migration filename with `supabase migration new marketplace_core`.
-3. Review and move the SQL from `supabase/schema.sql` into that generated migration.
-4. Run the migration against a local/disposable database, then run RLS tests for anon, customer A, customer B, and developer A.
-5. Run Supabase security advisors. Fix all errors and review warnings before applying to production.
-6. Deploy `create-order` only after the migration is applied and its RPC is verified.
-7. Add a payment-provider-specific checkout function and webhook only after selecting the provider. Verify webhook signatures against the raw request body, enforce idempotency using provider event IDs, and update order/payment/license state in a single transaction. Never issue a license based on a browser redirect.
+The repository includes a `_headers` file with baseline security headers. Revisit the policy when external scripts, payments, analytics, or embeds are introduced. Do not weaken browser protections without a specific requirement.
 
-## Phase 3 — Cloudflare Pages
+## Current frontend capability boundary
 
-1. Connect the GitHub repository to Cloudflare Pages after the actual frontend is added.
-2. Set the build command and output directory only after detecting the framework/build artifacts; none exist in the empty repository today.
-3. Add browser variables: `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (public key by design). Never add a Supabase secret key or Cloudflare API token to Pages variables exposed to browser builds.
-4. Configure production domain `quickmarket.app`, HTTPS, preview deployments, and security headers.
-5. Test the preview deployment before attaching production traffic.
+Working in the static prototype:
+- Demo catalog of eight templates, search, categories, details.
+- Visual builder and local preview.
+- Local project create/edit/delete stored in browser `localStorage`.
+- Installable-app metadata and a basic offline shell cache.
 
-## Phase 4 — launch gates
+Not implemented:
+- Real user accounts or cloud sync.
+- Live products/catalog management.
+- Generated customer application packages or customer publishing.
+- Checkout, provider callbacks/webhooks, refunds, or license issuance.
+- Developer verification, moderation, or admin roles.
 
-- Anonymous users can read only active categories and published products.
-- A customer can read only their own profile, orders, payments, and licenses.
-- A developer can edit only their own draft products; publishing is moderator/admin-controlled in the next iteration.
-- Browser clients cannot write payment, license, or audit records.
-- Order price and totals are calculated from database product prices, never trusted from the browser.
-- Payment webhook signature and duplicate-event tests pass.
-- Secret scanning, dependency audit, and RLS tests pass.
-- Backups, monitoring, error reporting, and rollback procedure are documented.
+Local project data is device/browser-specific and can be erased with browser storage. Do not treat it as backup or account storage.
 
-## Current blocker
+## Supabase — blocked pending project availability
 
-The Supabase free-project quota prevents creating the dedicated project. No database or Edge Function has been deployed. The SQL and function are prepared as a starting point only and must be tested in the dedicated project before production.
+A dedicated Quick Market Supabase project has not been created. The connected organization previously reached its two-active-free-project quota. Existing Coach Link and Rover Market projects were intentionally left untouched. Do not pause/delete them without explicit user approval; do not upgrade to a paid plan without presenting the cost and obtaining approval.
+
+When a dedicated project is available:
+
+1. Create a timestamped migration using `supabase migration new marketplace_core`.
+2. Move reviewed SQL from `supabase/schema.sql` into the generated migration.
+3. Test migration locally before applying remotely.
+4. Run RLS tests as anon, customer A, customer B, developer A, and developer B.
+5. Confirm developers can insert/update only their own drafts and cannot publish or edit another developer's products.
+6. Confirm customers can read only their own orders, order items, payments, and licenses.
+7. Confirm browser roles cannot write payment, license, or audit records.
+8. Run Supabase security advisors and inspect all errors/warnings.
+9. Deploy the Edge Function only after the SQL/RPC has been tested with real authenticated JWTs.
+
+The schema is still an initial proposal. It is not a production migration and has not been applied or integration-tested.
+
+## Payments and licenses
+
+Select the payment provider before implementing checkout. The provider integration must:
+- Create checkout sessions server-side from database-calculated prices.
+- Verify webhook signatures using the raw request body.
+- Enforce idempotency using provider event IDs.
+- Transition payment/order state transactionally.
+- Issue licenses only after a verified successful payment event.
+- Support failed, cancelled, refunded, and duplicate webhook events.
+
+Never trust a browser redirect as proof of payment.
+
+## Release gates
+
+- `npm test` passes.
+- Preview URL works on mobile and desktop.
+- HTTPS and custom domain are verified.
+- No secrets appear in client bundles or repository history.
+- Auth, RLS, checkout, webhook, and license tests pass before any paid launch.
+- Monitoring, backups, and rollback are documented.
